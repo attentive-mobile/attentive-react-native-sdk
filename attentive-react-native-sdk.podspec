@@ -14,12 +14,9 @@ Pod::Spec.new do |s|
   s.source       = { :git => "https://github.com/attentive-mobile/attentive-react-native-sdk.git", :tag => "#{s.version}" }
 
   s.source_files = "ios/**/*.{h,m,mm,swift}"
-  # `ios/build/generated` holds codegen output from opening this repo's own Xcode project, which
-  # is produced against the devDependency React Native — a different version than the host app's.
-  # Without this exclusion the glob compiles those files into the pod and, worse, publishes their
-  # headers (e.g. FBReactNativeSpecJSI.h) into Pods/Headers/Public, where React Native's own pods
-  # resolve them instead of the host's freshly generated ones. Only local path installs hit this;
-  # the npm tarball already omits ios/build via package.json "files".
+  # Checkouts that predate the removed dev Xcode project can still hold its codegen output in ios/build,
+  # generated against the devDependency React Native. Compiled into the pod, its headers (e.g.
+  # FBReactNativeSpecJSI.h) shadow the host's own. Only local path installs hit this; npm omits ios/build.
   s.exclude_files = "ios/build/**/*"
   s.public_header_files = "ios/AttentiveReactNativeSdk.h"
 
