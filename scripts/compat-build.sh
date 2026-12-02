@@ -135,6 +135,11 @@ else
   step "Install pods"
   cd ios
   patch_podfile_for_fmt
+  # React Native fetches its prebuilt archives with a bare curl, so a stalled transfer
+  # hangs until the server drops it. Give up on a stall after a minute and retry.
+  export CURL_HOME="$WORK_DIR/curl"
+  mkdir -p "$CURL_HOME"
+  printf '%s\n' 'speed-limit = 100000' 'speed-time = 60' 'retry = 3' 'retry-all-errors' >"$CURL_HOME/.curlrc"
   pod install
 
   step "Build for iOS"
