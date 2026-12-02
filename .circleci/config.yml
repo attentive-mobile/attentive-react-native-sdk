@@ -60,12 +60,12 @@ executors:
     docker:
       - image: cimg/node:22.14.0
     resource_class: medium
-  # macOS runner for building/signing/uploading the Bonni iOS app to TestFlight.
-  # Xcode 26.1.1 + m4pro.medium match the native iOS SDK pipeline (and the Bonni
-  # Podfile's fmt C++17 / Xcode 26 workaround).
+  # macOS runner for building/signing/uploading the Bonni iOS app to TestFlight and for
+  # the iOS compat builds. Xcode 26.6 + m4pro.medium match the native iOS SDK pipeline
+  # (and the Bonni Podfile's fmt C++17 / Xcode 26 workaround).
   macos-xcode:
     macos:
-      xcode: "26.1.1"
+      xcode: "26.6"
     resource_class: m4pro.medium
     environment:
       HOMEBREW_NO_AUTO_UPDATE: "1"
