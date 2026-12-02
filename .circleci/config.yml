@@ -42,6 +42,9 @@ parameters:
 slack_channel_ci_alerts: &slack_channel_ci_alerts "eng-mobile-sdk-ci-alerts-rn"
 slack_channel_releases: &slack_channel_releases "eng-mobile-sdk-releases"
 default_context: &default_context org-global
+# React Native minors the compat-build jobs build a stock app at: the oldest we test and the
+# newest. Each resolves to its latest patch. Bump the newest when a new minor ships.
+rn_compat_versions: &rn_compat_versions ["0.77", "0.88"]
 
 # ========================
 # Executors
@@ -89,6 +92,25 @@ executors:
 # Commands (Reusable)
 # ========================
 commands:
+  use-node:
+    description: "Select a Node.js version with nvm on the macOS executor"
+    parameters:
+      version:
+        type: string
+    steps:
+      - run:
+          name: Select Node << parameters.version >>
+          command: |
+            export NVM_DIR="$HOME/.nvm"
+            # shellcheck disable=SC1090
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            nvm install << parameters.version >>
+            nvm alias default << parameters.version >>
+            # Persist the selected node on PATH for later steps.
+            echo "export NVM_DIR=$NVM_DIR" >> "$BASH_ENV"
+            echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use << parameters.version >> >/dev/null' >> "$BASH_ENV"
+            node -v && npm -v
+
   notify-slack-on-failure:
     description: "Send Slack notification on job failure"
     steps:
@@ -275,6 +297,71 @@ jobs:
       - run:
           name: Run Unit Tests (Bonni)
           command: npm --prefix Bonni test -- --ci
+      - notify-slack-on-failure
+
+  # -----------------------
+  # React Native compatibility builds
+  # -----------------------
+  # Pack the SDK once, on Linux like the release job, so the compat builds install the
+  # artifact a client gets from npm.
+  pack-sdk:
+    executor: node-executor
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Pack SDK
+          command: |
+            mkdir -p compat
+            npm pack --pack-destination compat
+            mv compat/*.tgz compat/sdk.tgz
+      - persist_to_workspace:
+          root: .
+          paths:
+            - compat/sdk.tgz
+      - notify-slack-on-failure
+
+  # Generate a stock React Native app at the given version, install the packed SDK and build
+  # it natively. Catches autolinking, codegen and toolchain breaks that lint and unit tests
+  # can't see. Build-only: the app never runs.
+  compat-build-android:
+    executor: android-executor
+    parameters:
+      rn-version:
+        type: string
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Build a React Native << parameters.rn-version >> app with the SDK (Android)
+          environment:
+            SDK_TARBALL: compat/sdk.tgz
+          command: scripts/compat-build.sh "<< parameters.rn-version >>" android
+      - notify-slack-on-failure
+
+  compat-build-ios:
+    executor: macos-xcode
+    parameters:
+      rn-version:
+        type: string
+    steps:
+      - attach_workspace:
+          at: .
+      - macos/switch-ruby:
+          version: "3.3"
+      # React Native 0.88 needs Node 22; 0.77 runs on it too.
+      - use-node:
+          version: "22"
+      - run:
+          name: Install CocoaPods
+          command: gem install cocoapods -v 1.16.2 --no-document
+      - run:
+          name: Build a React Native << parameters.rn-version >> app with the SDK (iOS)
+          # xcodebuild -quiet can go silent for longer than the 10m default while compiling.
+          no_output_timeout: 30m
+          environment:
+            SDK_TARBALL: compat/sdk.tgz
+          command: scripts/compat-build.sh "<< parameters.rn-version >>" ios
       - notify-slack-on-failure
 
   # -----------------------
@@ -493,18 +580,8 @@ jobs:
           role_session_name: $CIRCLE_JOB-<< pipeline.number >>
       - macos/switch-ruby:
           version: "3.3"
-      - run:
-          name: Select Node 20 (RN toolchain)
-          command: |
-            export NVM_DIR="$HOME/.nvm"
-            # shellcheck disable=SC1090
-            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-            nvm install 20
-            nvm alias default 20
-            # Persist the selected node on PATH for later steps.
-            echo "export NVM_DIR=$NVM_DIR" >> "$BASH_ENV"
-            echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use 20 >/dev/null' >> "$BASH_ENV"
-            node -v && npm -v
+      - use-node:
+          version: "20"
       - run:
           name: Install SDK deps + build lib/
           # Bonni resolves the SDK via `file:..`; its gitignored lib/ must be built first.
@@ -655,6 +732,31 @@ workflows:
           context: *default_context
           requires:
             - setup-bonni
+      - pack-sdk:
+          context: *default_context
+          requires:
+            - checkout-and-setup
+      # Wait for the cheap checks so a push that fails them doesn't spend native build time.
+      - compat-build-android:
+          context: *default_context
+          requires:
+            - pack-sdk
+            - lint
+            - typecheck
+            - unit-test
+          matrix:
+            parameters:
+              rn-version: *rn_compat_versions
+      - compat-build-ios:
+          context: *default_context
+          requires:
+            - pack-sdk
+            - lint
+            - typecheck
+            - unit-test
+          matrix:
+            parameters:
+              rn-version: *rn_compat_versions
   # Release: triggered via the CircleCI API from the GitHub Actions "Release"
   # workflow (run_release=true). Runs the full validation suite as gates, then
   # publishes. Never publishes a build that failed lint/typecheck/tests.
@@ -691,6 +793,30 @@ workflows:
           context: *default_context
           requires:
             - setup-bonni
+      - pack-sdk:
+          context: *default_context
+          requires:
+            - checkout-and-setup
+      - compat-build-android:
+          context: *default_context
+          requires:
+            - pack-sdk
+            - lint
+            - typecheck
+            - unit-test
+          matrix:
+            parameters:
+              rn-version: *rn_compat_versions
+      - compat-build-ios:
+          context: *default_context
+          requires:
+            - pack-sdk
+            - lint
+            - typecheck
+            - unit-test
+          matrix:
+            parameters:
+              rn-version: *rn_compat_versions
       - release:
           context: *default_context
           requires:
@@ -700,6 +826,8 @@ workflows:
             - lint-bonni
             - typecheck-bonni
             - test-bonni
+            - compat-build-android
+            - compat-build-ios
 
   # Deploy Bonni: triggered via the CircleCI API from the GitHub Actions "Deploy Bonni"
   # workflow (run_bonni_deploy=true). Validation gates run first so a broken build can't
