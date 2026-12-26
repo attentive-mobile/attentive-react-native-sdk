@@ -76,6 +76,14 @@ Code style is enforced by Prettier (single quotes, no semicolons, 2-space, trail
 
 Use the `Bonni/` app to validate end-to-end on a device/simulator. For Android changes, remember the native init lives in Bonni's `MainApplication.kt`; for iOS, init flows from Bonni's `App.tsx`. CI runs build, typecheck, lint, and tests for the SDK and Bonni — make sure those pass locally before pushing.
 
+CI also builds a stock React Native app against the packed SDK, on both platforms, at the oldest and newest React Native versions we test (`rn_compat_versions` in `.circleci/config.yml`). To reproduce one of those builds locally:
+
+```bash
+scripts/compat-build.sh 0.77 android   # or ios; React Native 0.88 needs Node 22
+```
+
+It is build-only: the app never runs, so runtime checks still go through Bonni.
+
 ## Linking the SDK from a local checkout (testing / contributors)
 
 This is for **testing the SDK by linking this checkout into a separate host app** (e.g. a throwaway RN app, or a monorepo). It is **not** something published-package consumers need — so it lives here, not in `AGENTS.md`. Real clients install `@attentive-mobile/attentive-react-native-sdk` from npm and never hit any of this.
